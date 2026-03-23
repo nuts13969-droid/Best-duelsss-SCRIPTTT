@@ -1,0 +1,146 @@
+-- ============================================================
+-- MAMMOTH HUB - ULTIMATE V14 (SPEED MAX 150)
+-- Features: Normal Speed & Steal Speed (Max 150)
+-- Renamed: Snap Float -> DROP
+-- ============================================================
+
+repeat task.wait() until game:IsLoaded()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local Player = Players.LocalPlayer
+
+if CoreGui:FindFirstChild("MammothHubUI") then CoreGui.MammothHubUI:Destroy() end
+
+local Settings = {
+    NormalSpeed = 16,
+    StealSpeed = 16,
+    InfJump = false,
+    AutoSteal = false,
+    OpponentLock = false,
+    PatrolMode = "none",
+    UILocked = false,
+}
+
+-- [[ WAYPOINTS ]] --
+local rightWaypoints = {Vector3.new(-473.04, -6.99, 29.71), Vector3.new(-483.57, -5.10, 18.74), Vector3.new(-475.00, -6.99, 26.43), Vector3.new(-474.67, -6.94, 105.48)}
+local leftWaypoints = {Vector3.new(-472.49, -7.00, 90.62), Vector3.new(-484.62, -5.10, 100.37), Vector3.new(-475.08, -7.00, 93.29), Vector3.new(-474.22, -6.96, 16.18)}
+local currentWaypoint = 1
+
+-- [[ UI SYSTEM ]] --
+local ScreenGui = Instance.new("ScreenGui", CoreGui); ScreenGui.Name = "MammothHubUI"
+
+local function makeDraggable(obj)
+    local dragging, dragInput, dragStart, startPos
+    obj.InputBegan:Connect(function(input)
+        if not Settings.UILocked and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+            dragging = true; dragStart = input.Position; startPos = obj.Position
+        end
+    end)
+    obj.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            obj.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end end)
+end
+
+local function createQuickBtn(text, pos, name, color)
+    local b = Instance.new("TextButton", ScreenGui); b.Name = name; b.Size = UDim2.new(0, 95, 0, 35); b.Position = pos
+    b.BackgroundColor3 = color or Color3.new(0, 0, 0); b.BorderColor3 = Color3.new(1, 1, 1); b.BorderSizePixel = 2
+    b.Text = text; b.TextColor3 = Color3.new(1, 1, 1); b.Font = "Code"; b.TextSize = 10; Instance.new("UICorner", b)
+    makeDraggable(b); return b
+end
+
+-- Sidebar UI
+local MainM = createQuickBtn("MENU", UDim2.new(0.02, 0, 0.15, 0), "MenuBtn", Color3.new(0.1, 0.1, 0.1))
+local StealB = createQuickBtn("AUTO STEAL", UDim2.new(0.02, 0, 0.22, 0), "StealBtn", Color3.fromRGB(40, 40, 40))
+local DuelLB = createQuickBtn("DUEL LEFT", UDim2.new(0.02, 0, 0.29, 0), "LeftBtn", Color3.fromRGB(30, 0, 80))
+local DuelRB = createQuickBtn("DUEL RIGHT", UDim2.new(0.02, 0, 0.36, 0), "RightBtn", Color3.fromRGB(80, 0, 30))
+local DropB = createQuickBtn("DROP", UDim2.new(0.02, 0, 0.43, 0), "DropBtn", Color3.fromRGB(0, 100, 255))
+
+local Main = Instance.new("Frame", ScreenGui); Main.Name = "MainWindow"; Main.Size = UDim2.new(0, 220, 0, 320); Main.Position = UDim2.new(0.2, 0, 0.2, 0)
+Main.BackgroundColor3 = Color3.fromRGB(15, 15, 15); Main.Visible = false; makeDraggable(Main)
+local Scroll = Instance.new("ScrollingFrame", Main); Scroll.Size = UDim2.new(1, -10, 1, -10); Scroll.Position = UDim2.new(0, 5, 0, 5); Scroll.BackgroundTransparency = 1; Scroll.CanvasSize = UDim2.new(0,0,0,400)
+local List = Instance.new("UIListLayout", Scroll); List.Padding = UDim.new(0, 5); List.HorizontalAlignment = "Center"
+
+-- [[ ENGINE ]] --
+
+UserInputService.JumpRequest:Connect(function()
+    if Settings.InfJump then
+        local hrp = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
+        if hrp then hrp.Velocity = Vector3.new(hrp.Velocity.X, 50, hrp.Velocity.Z) end
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    local char = Player.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    
+    if hum and hrp then
+        hum.PlatformStand = false
+        hum.Sit = false
+        hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+        hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+
+        -- Dynamic Speed Selection
+        local isHolding = (char:FindFirstChildOfClass("Tool") ~= nil)
+        hum.WalkSpeed = isHolding and Settings.StealSpeed or Settings.NormalSpeed
+
+        if Settings.PatrolMode ~= "none" then
+            local wps = (Settings.PatrolMode == "left") and leftWaypoints or rightWaypoints
+            local target = wps[currentWaypoint]
+            local targetXZ = Vector3.new(target.X, 0, target.Z)
+            local currentXZ = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
+            
+            if (targetXZ - currentXZ).Magnitude > 2 then
+                local dir = (targetXZ - currentXZ).Unit
+                local s = (currentWaypoint >= 3) and 29.4 or 60
+                hrp.Velocity = Vector3.new(dir.X * s, hrp.Velocity.Y, dir.Z * s)
+            else
+                if currentWaypoint < #wps then currentWaypoint = currentWaypoint + 1 else Settings.PatrolMode = "none" end
+            end
+        end
+    end
+end)
+
+-- [[ UI COMPONENTS ]] --
+
+local function createSpeedInput(label, key)
+    local f = Instance.new("Frame", Scroll); f.Size = UDim2.new(0.9, 0, 0, 40); f.BackgroundTransparency = 1
+    local l = Instance.new("TextLabel", f); l.Size = UDim2.new(0.6, 0, 1, 0); l.Text = label; l.TextColor3 = Color3.new(1,1,1); l.BackgroundTransparency = 1; l.Font = "Code"; l.TextXAlignment = "Left"
+    local b = Instance.new("TextBox", f); b.Size = UDim2.new(0.3, 0, 0.8, 0); b.Position = UDim2.new(0.65, 0, 0.1, 0); b.Text = tostring(Settings[key]); b.BackgroundColor3 = Color3.new(1,1,1); b.TextColor3 = Color3.new(0,0,0); b.Font = "Code"; Instance.new("UICorner", b)
+    b.FocusLost:Connect(function() 
+        local v = tonumber(b.Text)
+        if v then Settings[key] = math.clamp(v, 1, 150) b.Text = tostring(Settings[key]) end 
+    end)
+end
+
+local function createToggle(txt, key)
+    local b = Instance.new("TextButton", Scroll); b.Size = UDim2.new(0.9, 0, 0, 35); b.Text = txt..": OFF"; b.BackgroundColor3 = Color3.new(0,0,0); b.TextColor3 = Color3.new(1,1,1); b.Font = "Code"; Instance.new("UICorner", b)
+    b.MouseButton1Click:Connect(function() 
+        Settings[key] = not Settings[key]
+        b.Text = txt..": "..(Settings[key] and "ON" or "OFF")
+        b.BackgroundColor3 = Settings[key] and Color3.fromRGB(50,50,50) or Color3.new(0,0,0)
+    end)
+end
+
+createSpeedInput("NORMAL SPEED:", "NormalSpeed")
+createSpeedInput("STEAL SPEED:", "StealSpeed")
+createToggle("Infinite Jump", "InfJump")
+createToggle("Auto Steal", "AutoSteal")
+
+-- Sidebar Button Logic
+MainM.MouseButton1Click:Connect(function() Main.Visible = not Main.Visible end)
+
+StealB.MouseButton1Click:Connect(function() Settings.AutoSteal = not Settings.AutoSteal; StealB.BackgroundColor3 = Settings.AutoSteal and Color3.new(1,1,1) or Color3.fromRGB(40, 40, 40); StealB.TextColor3 = Settings.AutoSteal and Color3.new(0,0,0) or Color3.new(1,1,1) end)
+DuelLB.MouseButton1Click:Connect(function() currentWaypoint = 1; Settings.PatrolMode = "left" end)
+DuelRB.MouseButton1Click:Connect(function() currentWaypoint = 1; Settings.PatrolMode = "right" end)
+DropB.MouseButton1Click:Connect(function() local hrp = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart") if hrp then local ray = workspace:Raycast(hrp.Position, Vector3.new(0, -2000, 0)) if ray then hrp.CFrame = CFrame.new(ray.Position + Vector3.new(0, 3.5, 0)) end end end)
+
+print("Mammoth Hub V14: Dual Speed Control Enabled.")
+
